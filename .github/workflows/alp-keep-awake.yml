@@ -1,0 +1,37 @@
+name: Keep ALP awake (ALP API ping, unrelated to SP-H releases)
+# ALP's API runs on Render's free plan, which sleeps after 15 minutes
+# without traffic. This calls its readiness check every 10 minutes.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping ALP
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://alp-api-fzd6.onrender.com/health/ready) && echo "ALP answered $code" && [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "ALP did not answer 200"; exit 1
+  # GitHub pauses scheduled workflows in a repo with no activity for 60 days,
+  # so record a heartbeat on the 1st and 15th of each month.
+  heartbeat:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record heartbeat
+        run: |
+          d=$(date -u +%d); h=$(date -u +%H); m=$(date -u +%M)
+          if { [ "$d" = "01" ] || [ "$d" = "15" ]; } && [ "$h" = "06" ] && [ "$m" -lt 10 ]; then
+            date -u +%FT%TZ > .github/alp-heartbeat.txt
+            git config user.name "alp-keepawake"; git config user.email "actions@users.noreply.github.com"
+            git add .github/alp-heartbeat.txt && git commit -m "heartbeat" && git push
+          else echo "not heartbeat time"; fi
